@@ -95,6 +95,8 @@ function useShortcuts(): void {
       else if (e.altKey && e.key === 'ArrowRight') useNav.getState().forward()
       else if (typing(e) || document.querySelector('[role="dialog"],[role="menu"]')) return
       else if (e.key === ' ') {
+        if (e.target instanceof HTMLElement && e.target.closest('button,[role="button"],a[href]'))
+          return
         e.preventDefault()
         player.toggle()
       } else if (e.key === 'ArrowRight' && !mod) player.seekBy(e.shiftKey ? 30 : 5)
