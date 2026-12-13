@@ -353,29 +353,37 @@ def jsc_check():
     """
     import re
 
-    import yt_dlp_ejs.yt.solver as solver
+    from yt_dlp import YoutubeDL
+    from yt_dlp.extractor.youtube.jsc._director import initialize_jsc_director
+    from yt_dlp.extractor.youtube.jsc.provider import (
+        JsChallengeRequest,
+        JsChallengeType,
+        NChallengeInput,
+    )
 
-    def get(url):
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, timeout=60, context=_ssl_context()) as r:
-            return r.read().decode()
-
-    player_id = re.search(r'player\\?/([0-9a-zA-Z_-]{8})\\?/', get('https://www.youtube.com/iframe_api')).group(1)
-    player = get(f'https://www.youtube.com/s/player/{player_id}/player_ias.vflset/en_US/base.js')
+    req = urllib.request.Request('https://www.youtube.com/iframe_api', headers={'User-Agent': 'Mozilla/5.0'})
+    with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as response:
+        iframe_api = response.read().decode()
+    match = re.search(r'player\\?/([0-9a-zA-Z_-]{8})\\?/', iframe_api)
+    if not match:
+        raise RuntimeError('Could not find the YouTube player script')
+    player_id = match.group(1)
+    player_url = f'https://www.youtube.com/s/player/{player_id}/player_ias.vflset/en_US/base.js'
     challenge = 'ZdZIqFPQK-Ty8wId'
-    data = {'type': 'player', 'player': player, 'output_preprocessed': False,
-            'requests': [{'type': 'n', 'challenges': [challenge]}]}
-    script = (f'{solver.lib()}\nObject.assign(globalThis, lib);\n{solver.core()}\n'
-              f'console.log(JSON.stringify(jsc({json.dumps(data)})));')
+    request = JsChallengeRequest(JsChallengeType.N, NChallengeInput(player_url, [challenge]))
+
+    # Exercise the same provider used by playback, including the installed yt-dlp version's
+    # JavaScript wrapper. EJS has used different module formats over time.
     began = time.time()
-    out = json.loads(js_eval(script))
+    with YoutubeDL({'quiet': True, 'cachedir': False, 'socket_timeout': 30}) as ydl:
+        extractor = ydl.get_info_extractor('Youtube')
+        director = initialize_jsc_director(extractor)
+        provider = next(p for p in director.providers.values() if p.PROVIDER_NAME == 'javascriptcore')
+        result, = provider.bulk_solve([request])
+    if result.error is not None:
+        raise RuntimeError(result.error)
+    solved = result.response.output.results[challenge]
     seconds = round(time.time() - began, 2)
-    if out.get('type') == 'error':
-        raise RuntimeError(out.get('error'))
-    response = out['responses'][0]
-    if response.get('type') == 'error':
-        raise RuntimeError(response.get('error'))
-    solved = response['data'][challenge]
     if not solved or solved == challenge:
         raise RuntimeError(f'Unexpected solution {solved!r}')
     return json.dumps({'player': player_id, 'seconds': seconds, 'input': challenge, 'output': solved})
