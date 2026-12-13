@@ -3,6 +3,7 @@ import {
   entryToTrack,
   loadShowWith,
   resolveUrlWith,
+  searchWithYtdlp,
   type YtdlpEntry
 } from '../../shared/ytdlpEntries'
 import { ytdlpCommand } from '../binaries/manager'
@@ -20,8 +21,7 @@ export async function ytdlpJson(
 }
 
 export async function ytdlpSearch(query: string): Promise<TrackRef[]> {
-  const data = await ytdlpJson(`ytsearch20:${query}`, true)
-  return (data.entries ?? []).filter((e) => e.id).map((e) => entryToTrack(e))
+  return searchWithYtdlp(ytdlpJson, query)
 }
 
 export { entryToTrack }

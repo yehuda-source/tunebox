@@ -3,7 +3,8 @@
 import { App } from '@capacitor/app'
 import type { AppInfo, ToolStatus, TuneboxApi } from '@shared/types'
 import { album, artist, configureYtMusic, search, suggest } from '@shared/ytmusic'
-import { loadShowWith, resolveUrlWith } from '@shared/ytdlpEntries'
+import { loadShowWith, resolveUrlWith, searchWithYtdlp } from '@shared/ytdlpEntries'
+import { errorMessage, phoneDownloadError } from './errors'
 import { platform, enablePhoneLayout } from '../lib/platform'
 import { createNativeAudio } from './audio'
 import { db, flush, openDb } from './db'
@@ -12,7 +13,7 @@ import { emit, on } from './events'
 import * as library from './library'
 import { Files, NativePlayer, Ytdlp, isIos } from './native'
 import { getSettings, paths, setSettings } from './settings'
-import { resolveStream, ytdlpJson } from './ytdlp'
+import { iosAudioFormat, resolveStream, ytdlp, ytdlpJson } from './ytdlp'
 
 let tools: ToolStatus = {
   ytdlp: { path: null, version: null, source: 'missing' },
@@ -49,9 +50,8 @@ function updateYtdlp(): Promise<ToolStatus> {
         latestYtdlp: r.version || null,
         lastUpdateCheck: Date.now()
       })
-    } catch (err) {
-      return setTools({ busy: null, selfTest: { ok: false, message: String(err), at: Date.now() } })
     } finally {
+      setTools({ busy: null })
       updating = null
     }
   })()
@@ -60,33 +60,84 @@ function updateYtdlp(): Promise<ToolStatus> {
 
 /** Like the desktop app: update when a download fails with an "outdated" error, at most hourly. */
 async function updateIfOutdated(): Promise<void> {
+  if (!getSettings().autoUpdateTools) return
   if (tools.lastUpdateCheck && Date.now() - tools.lastUpdateCheck < 60 * 60 * 1000) return
-  await updateYtdlp()
+  await updateYtdlp().catch((err) => console.warn('Could not update yt-dlp', err))
 }
 
-let ready: Promise<void> = new Promise(() => undefined)
+let storageReady: Promise<void>
+let toolReady: Promise<void> | undefined
 
-async function start(): Promise<void> {
-  setTools({ busy: 'Preparing yt-dlp…' })
-  const r = await Ytdlp.start()
+async function openStorage(): Promise<void> {
   const dirs = await Files.dirs()
-  paths.music = r.musicDir
+  paths.music = dirs.music ?? `${dirs.external}/Music`
   paths.covers = `${dirs.external}/covers`
   paths.work = `${dirs.cache}/downloads`
   paths.data = `${dirs.files}/library.json`
   await openDb(paths.data)
-  setTools({ ytdlp: { path: 'bundled', version: r.version, source: 'managed' }, busy: null })
   await downloads.initQueue({ updateIfOutdated })
-  void library.rescan()
-  const stale = !tools.lastUpdateCheck || Date.now() - tools.lastUpdateCheck > 24 * 60 * 60 * 1000
-  if (getSettings().autoUpdateTools && stale) void updateYtdlp()
+  void library.rescan().catch((err) => console.warn('Could not rescan the library', err))
+}
+
+function startTool(): Promise<void> {
+  toolReady ??= (async () => {
+    setTools({ busy: 'Preparing yt-dlp…' })
+    try {
+      const r = await Ytdlp.start()
+      await storageReady
+      paths.music = r.musicDir
+      setTools({
+        ytdlp: { path: 'bundled', version: r.version, source: 'managed' },
+        startupError: null,
+        busy: null
+      })
+      downloads.startQueue()
+    } catch (err) {
+      setTools({ startupError: errorMessage(err), busy: null })
+      toolReady = undefined
+      throw err
+    }
+  })()
+  return toolReady
+}
+
+async function runDiagnostics(): Promise<ToolStatus> {
+  if (tools.busy) return tools
+  try {
+    await startTool()
+    setTools({ busy: 'Testing YouTube access…' })
+    await ytdlp([
+      '--no-playlist',
+      '--socket-timeout',
+      '15',
+      '--retries',
+      '0',
+      '--extractor-retries',
+      '0',
+      '--simulate',
+      '-f',
+      isIos ? iosAudioFormat : 'bestaudio',
+      '--print',
+      'id',
+      'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+    ])
+    return setTools({
+      busy: null,
+      selfTest: { ok: true, message: 'yt-dlp found playable audio on YouTube.', at: Date.now() }
+    })
+  } catch (err) {
+    return setTools({
+      busy: null,
+      selfTest: { ok: false, message: phoneDownloadError(errorMessage(err)), at: Date.now() }
+    })
+  }
 }
 
 /** Waits for startup before touching the library. */
 const after =
   <A extends unknown[], R>(fn: (...args: A) => R | Promise<R>) =>
   async (...args: A): Promise<R> => {
-    await ready
+    await storageReady
     return fn(...args)
   }
 
@@ -101,7 +152,7 @@ async function resolveMedia(
   const m = src.match(/^tunebox-media:\/\/(track|stream)\/(.+)$/)
   if (!m) return { url: src }
   if (m[1] === 'track') {
-    await ready
+    await storageReady
     const t = db.track(Number(m[2]))
     if (!t) throw new Error('This song is no longer in the library.')
     return {
@@ -142,7 +193,10 @@ const api: TuneboxApi = {
   },
   downloads: {
     list: after(() => downloads.listJobs()),
-    enqueue: after((tracks, batch) => downloads.enqueue(tracks, batch)),
+    enqueue: after(async (tracks, batch) => {
+      await startTool()
+      return downloads.enqueue(tracks, batch)
+    }),
     cancel: after((id) => downloads.cancel(id)),
     retry: after((id) => downloads.retry(id)),
     remove: after((id) => downloads.remove(id)),
@@ -166,7 +220,7 @@ const api: TuneboxApi = {
     tracks: after((id) => db.playlistTracks(id)),
     add: after((id, ids) => db.addToPlaylist(id, ids)),
     removeTrack: after((id, trackId) => db.removeFromPlaylist(id, trackId)),
-    exportM3u: async () => null
+    exportM3u: after((id) => (isIos ? library.exportPlaylist(id) : null))
   },
   follows: {
     list: async () => [],
@@ -189,8 +243,11 @@ const api: TuneboxApi = {
   },
   tools: {
     status: async () => tools,
-    update: () => updateYtdlp(),
-    selfTest: async () => tools
+    update: async () => {
+      await startTool()
+      return updateYtdlp()
+    },
+    selfTest: runDiagnostics
   },
   on
 }
@@ -221,20 +278,39 @@ const nativeFetch: typeof fetch = async (input, init) => {
 }
 
 export async function installMobileApi(): Promise<void> {
-  configureYtMusic({ logger: { warn: console.warn, debug: () => undefined }, fetch: nativeFetch })
+  configureYtMusic({
+    logger: { warn: console.warn, debug: () => undefined },
+    fetch: nativeFetch,
+    fallbackSearch: async (query) => {
+      try {
+        await startTool()
+        return await searchWithYtdlp(ytdlpJson, query)
+      } catch (err) {
+        throw new Error('Could not reach YouTube. Check your connection and try again.', {
+          cause: err
+        })
+      }
+    }
+  })
   Object.assign(window, { api })
   const { audio, setNowPlaying } = createNativeAudio(resolveMedia)
   enablePhoneLayout()
   platform.createAudio = () => audio
   platform.coverUrl = library.coverUrl
   platform.nowPlaying = setNowPlaying
+  platform.ios = isIos
   if (isIos)
     platform.fixedFormat =
       'M4A (AAC), YouTube’s original audio with no re-encoding. Converting to MP3 or Opus isn’t available on iPhone.'
-  ready = start()
-  ready.catch((err) =>
-    setTools({ busy: null, selfTest: { ok: false, message: String(err), at: Date.now() } })
-  )
+  storageReady = openStorage()
+  void startTool()
+    .then(() => {
+      const stale =
+        !tools.lastUpdateCheck || Date.now() - tools.lastUpdateCheck > 24 * 60 * 60 * 1000
+      if (getSettings().autoUpdateTools && stale) return updateYtdlp()
+      return undefined
+    })
+    .catch((err) => console.warn('Could not prepare or update yt-dlp', err))
   void NativePlayer.addListener('command', (e) => emit('media:command', e.command))
   // Save right away when the app goes to the background; Android may stop it without warning.
   void App.addListener('pause', () => void flush())

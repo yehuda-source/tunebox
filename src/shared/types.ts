@@ -163,6 +163,7 @@ export interface ToolStatus {
   busy: string | null
   lastUpdateCheck: number | null
   latestYtdlp: string | null
+  startupError?: string | null
 }
 
 export interface Playlist {

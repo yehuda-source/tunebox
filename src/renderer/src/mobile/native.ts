@@ -35,7 +35,7 @@ export interface YtdlpPlugin {
 export const Ytdlp = registerPlugin<YtdlpPlugin>('Ytdlp')
 
 export interface FilesPlugin {
-  dirs(): Promise<{ files: string; cache: string; external: string }>
+  dirs(): Promise<{ files: string; cache: string; external: string; music?: string }>
   /** `text` is null when the file doesn't exist. */
   readText(o: { path: string }): Promise<{ text: string | null }>
   /** Atomic (temporary file + rename). */

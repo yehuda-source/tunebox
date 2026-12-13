@@ -109,7 +109,7 @@ come with yt-dlp, so yt-dlp updates downloaded at runtime keep everything curren
 written with mutagen (there's no ffmpeg on iOS, so songs stay in YouTube's AAC as `.m4a`), and
 streams play as HLS in AVPlayer.
 
-Building needs a Mac, so it runs on GitHub Actions (`.github/workflows/ios.yml`): a simulator
+iOS and iPadOS 16.4 or later are required. Building needs a Mac, so it runs on GitHub Actions (`.github/workflows/ios.yml`): a simulator
 build with an end-to-end self-test (screenshots and results under the run's Artifacts) and an
 unsigned `.ipa` to sign with Signulous. YouTube usually blocks GitHub's servers, so the self-test
 then checks the same pieces with non-YouTube media. Locally, `scripts/ios-prepare.sh` fetches

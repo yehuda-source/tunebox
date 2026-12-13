@@ -11,6 +11,7 @@ import { go } from '../store/nav'
 import { toast } from '../store/toast'
 import { totalDuration } from '../lib/format'
 import { useScrollEl } from '../lib/scroll'
+import { platform } from '../lib/platform'
 
 export function PlaylistView({ id }: { id: number }): React.JSX.Element {
   const playlist = useLibrary((s) => s.playlists.find((p) => p.id === id))
@@ -53,7 +54,12 @@ export function PlaylistView({ id }: { id: number }): React.JSX.Element {
   const exportM3u = async (): Promise<void> => {
     try {
       const path = await window.api.playlists.exportM3u(id)
-      if (path) toast.success('Playlist exported', path)
+      if (path && platform.ios)
+        await dialogs.notice(
+          'Playlist exported',
+          <span className="break-words select-text">{path}</span>
+        )
+      else if (path) toast.success('Playlist exported', path)
     } catch (err) {
       toast.error('Export failed', err)
     }
@@ -105,14 +111,16 @@ export function PlaylistView({ id }: { id: number }): React.JSX.Element {
             <Button variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={rename}>
               Rename
             </Button>
-            <Button
-              variant="ghost"
-              icon={<FileDown className="h-4 w-4" />}
-              onClick={exportM3u}
-              disabled={!tracks.length}
-            >
-              Export .m3u8
-            </Button>
+            {(!platform.phone || platform.ios) && (
+              <Button
+                variant="ghost"
+                icon={<FileDown className="h-4 w-4" />}
+                onClick={exportM3u}
+                disabled={!tracks.length}
+              >
+                Export .m3u8
+              </Button>
+            )}
             <Button variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={remove}>
               Delete
             </Button>
@@ -137,7 +145,9 @@ export function PlaylistView({ id }: { id: number }): React.JSX.Element {
         />
       ) : (
         <Empty icon={<ListMusic className="h-7 w-7" />} title="This playlist is empty">
-          Right-click any song in your library and choose “Add to playlist”.
+          {platform.phone
+            ? 'Open the menu next to a song in your library and choose “Add to playlist”.'
+            : 'Right-click any song in your library and choose “Add to playlist”.'}
         </Empty>
       )}
     </Page>

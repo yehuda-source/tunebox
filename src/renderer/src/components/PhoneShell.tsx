@@ -42,6 +42,7 @@ function Tab({
   return (
     <button
       onClick={() => go(route)}
+      aria-current={active ? 'page' : undefined}
       className={cn(
         'relative flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium',
         active ? 'text-fg' : 'text-muted'
@@ -67,7 +68,10 @@ export function BottomTabs(): React.JSX.Element {
       ).length
   )
   return (
-    <nav className="flex h-[calc(4rem+env(safe-area-inset-bottom))] shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]">
+    <nav
+      aria-label="Main navigation"
+      className="flex h-[calc(4rem+env(safe-area-inset-bottom))] shrink-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]"
+    >
       <Tab icon={Home} label="Home" route={{ name: 'home' }} active={route.name === 'home'} />
       <Tab
         icon={Search}
@@ -130,17 +134,19 @@ export function MiniPlayer(): React.JSX.Element | null {
   const progress = usePlayer((s) => (s.duration ? s.position / s.duration : 0))
   if (!item) return null
   return (
-    <div
-      role="button"
-      aria-label="Open player"
-      onClick={() => useApp.setState({ nowPlayingOpen: true })}
-      className="relative mx-2 mb-2 flex h-14 shrink-0 items-center gap-3 overflow-hidden rounded-xl bg-elev pl-2 pr-1 shadow-lg"
-    >
-      <Cover src={item.cover} size={40} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px] font-medium">{item.title}</div>
-        <div className="truncate text-[12px] text-muted">{item.artist}</div>
-      </div>
+    <div className="relative mx-2 mb-2 flex h-14 shrink-0 items-center overflow-hidden rounded-xl bg-elev pl-2 pr-1 shadow-lg">
+      <button
+        type="button"
+        aria-label={`Open player, ${item.title} by ${item.artist}`}
+        className="flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-offset-[-2px]"
+        onClick={() => useApp.setState({ nowPlayingOpen: true })}
+      >
+        <Cover src={item.cover} size={40} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-medium">{item.title}</span>
+          <span className="block truncate text-[12px] text-muted">{item.artist}</span>
+        </span>
+      </button>
       <PlayButton />
       <button
         aria-label="Next"

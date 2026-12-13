@@ -19,6 +19,10 @@ import { findLocal, useLibrary } from '../store/library'
 import { Button, Cover, IconButton, ProgressBar, Empty, Spinner } from '../components/ui'
 import { Page } from './common'
 import { bytes, cn } from '../lib/format'
+import { platform } from '../lib/platform'
+import { dialogs } from '../store/dialogs'
+import { useApp } from '../store/app'
+import { go } from '../store/nav'
 
 // Rendering thousands of finished rows makes the page sluggish, so show the latest ones first.
 const FINISHED_PREVIEW = 100
@@ -32,8 +36,26 @@ function eta(sec?: number | null): string {
 const JobRow = memo(function JobRow({ job }: { job: DownloadJob }): React.JSX.Element {
   const local = useLibrary((s) => findLocal(job.track, s))
   const active = job.status === 'downloading' || job.status === 'processing'
+  const findInFiles = async (): Promise<void> => {
+    const path = job.path ?? local?.path
+    if (!path) return
+    const { libraryDir } = await window.api.settings.get()
+    const root = `${libraryDir}/`
+    const relative = path.startsWith(root) ? path.slice(root.length) : path.split('/').at(-1)
+    await dialogs.notice(
+      'Find the download in Files',
+      <span className="break-words select-text">
+        Open Files → On My iPhone or On My iPad → TuneBox → Music → {relative}
+      </span>
+    )
+  }
   return (
-    <div className="group flex items-center gap-4 rounded-xl px-3 py-2.5 hover:bg-hover">
+    <div
+      className={cn(
+        'group items-center rounded-xl px-3 py-2.5 hover:bg-hover',
+        platform.phone ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1' : 'flex gap-4'
+      )}
+    >
       <Cover src={job.track.thumbnail} size={48} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
@@ -61,7 +83,7 @@ const JobRow = memo(function JobRow({ job }: { job: DownloadJob }): React.JSX.El
             </span>
           </div>
         )}
-        {job.status === 'error' && (
+        {job.status === 'error' && !platform.phone && (
           <div className="mt-1 truncate text-xs text-danger" title={job.error}>
             {job.error}
           </div>
@@ -98,14 +120,22 @@ const JobRow = memo(function JobRow({ job }: { job: DownloadJob }): React.JSX.El
               <RotateCcw className="h-4 w-4" />
             </IconButton>
           )}
-          {job.status === 'done' && local && (
-            <IconButton
-              label="Show in folder"
-              onClick={() => void window.api.library.showInFolder(local.id)}
-            >
-              <FolderOpen className="h-4 w-4" />
-            </IconButton>
-          )}
+          {job.status === 'done' &&
+            (platform.ios
+              ? (job.path || local) && (
+                  <IconButton label="Find in Files" onClick={() => void findInFiles()}>
+                    <FolderOpen className="h-4 w-4" />
+                  </IconButton>
+                )
+              : !platform.phone &&
+                local && (
+                  <IconButton
+                    label="Show in folder"
+                    onClick={() => void window.api.library.showInFolder(local.id)}
+                  >
+                    <FolderOpen className="h-4 w-4" />
+                  </IconButton>
+                ))}
           {(active || job.status === 'queued') && (
             <IconButton label="Cancel" onClick={() => void window.api.downloads.cancel(job.id)}>
               <X className="h-4 w-4" />
@@ -114,7 +144,11 @@ const JobRow = memo(function JobRow({ job }: { job: DownloadJob }): React.JSX.El
           {!active && job.status !== 'queued' && (
             <IconButton
               label="Remove from list"
-              className="opacity-0 group-hover:opacity-100"
+              className={
+                platform.phone
+                  ? undefined
+                  : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+              }
               onClick={() => void window.api.downloads.remove(job.id)}
             >
               <Trash2 className="h-4 w-4" />
@@ -122,12 +156,16 @@ const JobRow = memo(function JobRow({ job }: { job: DownloadJob }): React.JSX.El
           )}
         </div>
       </div>
+      {platform.phone && job.status === 'error' && (
+        <p className="col-span-full break-words text-xs text-danger select-text">{job.error}</p>
+      )}
     </div>
   )
 })
 
 export function DownloadsView(): React.JSX.Element {
   const jobs = useDownloads((s) => s.jobs)
+  const startupError = useApp((s) => s.tools?.startupError)
   const [url, setUrl] = useState('')
   const [showAll, setShowAll] = useState(false)
 
@@ -185,6 +223,15 @@ export function DownloadsView(): React.JSX.Element {
         </div>
       </div>
 
+      {startupError && (
+        <div role="status" className="mb-4 rounded-xl border border-line bg-panel p-3">
+          The downloader could not start. Check Tools in Settings to retry.
+          <Button variant="ghost" onClick={() => go({ name: 'settings' })}>
+            Open Settings
+          </Button>
+        </div>
+      )}
+
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -192,12 +239,13 @@ export function DownloadsView(): React.JSX.Element {
         }}
         className="mb-8 flex gap-2 rounded-2xl border border-line bg-panel p-2"
       >
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <Link2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
           <input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="Paste a YouTube or YouTube Music link — song, album or playlist"
+            aria-label="YouTube or YouTube Music link"
+            placeholder={platform.phone ? 'YouTube link' : 'Paste a YouTube or YouTube Music link'}
             className="h-10 w-full rounded-xl bg-transparent pl-10 pr-3 outline-none placeholder:text-faint"
           />
         </div>

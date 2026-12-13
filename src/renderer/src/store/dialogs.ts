@@ -18,6 +18,7 @@ export type DialogRequest =
       danger?: boolean
       resolve: (v: boolean) => void
     }
+  | { kind: 'notice'; title: string; body: ReactNode; resolve: () => void }
   | { kind: 'tags'; track: LibraryTrack; resolve: () => void }
 
 export const useDialog = create<{ req: DialogRequest | null }>(() => ({ req: null }))
@@ -36,6 +37,8 @@ export const dialogs = {
     new Promise((resolve) =>
       useDialog.setState({ req: { kind: 'confirm', title, body, confirm, danger, resolve } })
     ),
+  notice: (title: string, body: ReactNode): Promise<void> =>
+    new Promise((resolve) => useDialog.setState({ req: { kind: 'notice', title, body, resolve } })),
   editTags: (track: LibraryTrack): Promise<void> =>
     new Promise((resolve) => useDialog.setState({ req: { kind: 'tags', track, resolve } }))
 }

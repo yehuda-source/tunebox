@@ -57,6 +57,11 @@ export function isListedEpisode(e: { id?: string | null; title?: string | null }
   return Boolean(e.id && title && !/^\[(private|deleted) video\]$/i.test(title))
 }
 
+export async function searchWithYtdlp(json: YtdlpJson, query: string): Promise<TrackRef[]> {
+  const data = await json(`ytsearch20:${query}`, true)
+  return (data.entries ?? []).filter((e) => e?.id).map((e) => entryToTrack(e))
+}
+
 /** Turn any YouTube / YouTube Music link (video, playlist, album) into tracks. */
 export async function resolveUrlWith(json: YtdlpJson, url: string): Promise<TrackRef[]> {
   if (!/^https?:\/\/([a-z0-9-]+\.)?(youtube\.com|youtu\.be)\//i.test(url.trim())) {

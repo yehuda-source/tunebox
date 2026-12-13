@@ -3,21 +3,24 @@ import type { DownloadJob, EnqueueResult, TrackRef } from '@shared/types'
 import { formatArgs } from '@shared/format'
 import { PROGRESS_TEMPLATE, parseProgressLine } from '@shared/progress'
 import { chooseDestination, formatUploadDate, libraryPath } from '@shared/organizer'
-import { friendlyError, OUTDATED_PATTERN } from '@shared/errors'
+import { OUTDATED_PATTERN } from '@shared/errors'
 import { findAlternative, SIGN_IN_PATTERN } from '@shared/alternatives'
 import { SongIndex } from '@shared/songKey'
 import { db } from './db'
+import { phoneDownloadError } from './errors'
 import { emit } from './events'
 import { addDownloaded } from './library'
 import { Files, isIos } from './native'
 import { getSettings, paths } from './settings'
 import { prepareCover, writeTags } from './tags'
-import { cancelYtdlp, ytdlp, YtdlpError } from './ytdlp'
+import { cancelYtdlp, iosAudioFormat, ytdlp, YtdlpError } from './ytdlp'
 
 const MAX_ATTEMPTS = 3
 const jobs = new Map<string, DownloadJob>()
 const running = new Set<string>()
 const canceled = new Set<string>()
+const saving = new Set<string>()
+let queueStarted = false
 const reservedPaths = new Map<string, string>()
 let updateIfOutdated: () => Promise<void> = async () => undefined
 
@@ -40,6 +43,10 @@ export async function initQueue(opts: { updateIfOutdated: () => Promise<void> })
     }
     jobs.set(job.id, job)
   }
+}
+
+export function startQueue(): void {
+  queueStarted = true
   pump()
 }
 
@@ -90,12 +97,12 @@ export function enqueue(tracks: TrackRef[], batch?: string): EnqueueResult {
 
 export function cancel(id: string): void {
   const job = jobs.get(id)
-  if (!job) return
+  if (!job || !isActive(job) || saving.has(id)) return
   if (running.has(id)) {
     canceled.add(id)
-    void cancelYtdlp(id)
+    void cancelYtdlp(id).catch((err) => console.warn('Could not interrupt yt-dlp', err))
   }
-  if (isActive(job)) update(job, { status: 'canceled', speed: null, eta: null })
+  update(job, { status: 'canceled', speed: null, eta: null })
 }
 
 export function cancelAll(): void {
@@ -111,6 +118,8 @@ export function retry(id: string): void {
 
 export function remove(id: string): void {
   cancel(id)
+  const job = jobs.get(id)
+  if (!job || isActive(job)) return
   jobs.delete(id)
   db.deleteJob(id)
   emit('downloads:removed', id)
@@ -122,6 +131,7 @@ export function clearFinished(): void {
 }
 
 function pump(): void {
+  if (!queueStarted) return
   const limit = Math.max(1, getSettings().concurrency)
   const next = [...jobs.values()]
     .filter((j) => j.status === 'queued' && !running.has(j.id))
@@ -150,6 +160,7 @@ async function start(job: DownloadJob): Promise<void> {
         update(job, { status: 'done', progress: 1, path, speed: null, eta: null })
         break
       } catch (err) {
+        saving.delete(job.id)
         if (stopped() || (err instanceof YtdlpError && err.canceled)) break
         const msg = err instanceof Error ? err.message : String(err)
         const stderr = err instanceof YtdlpError ? err.stderr : msg
@@ -175,12 +186,22 @@ async function start(job: DownloadJob): Promise<void> {
             })
             continue
           }
-          update(job, { status: 'error', error: friendlyError(msg), speed: null, eta: null })
+          update(job, { status: 'error', error: phoneDownloadError(msg), speed: null, eta: null })
           break
         }
         if (OUTDATED_PATTERN.test(stderr)) await updateIfOutdated()
+        if (stopped()) break
+        if (isIos && /Requested format is not available/i.test(stderr)) {
+          update(job, {
+            status: 'error',
+            error: 'This upload has no compatible M4A audio. Try another upload of the same song.',
+            speed: null,
+            eta: null
+          })
+          break
+        }
         if (job.attempts >= MAX_ATTEMPTS) {
-          update(job, { status: 'error', error: friendlyError(msg), speed: null, eta: null })
+          update(job, { status: 'error', error: phoneDownloadError(msg), speed: null, eta: null })
           break
         }
         await sleep(2000 * job.attempts)
@@ -188,9 +209,10 @@ async function start(job: DownloadJob): Promise<void> {
       }
     }
   } finally {
+    await Files.remove({ path: work }).catch(() => undefined)
     running.delete(job.id)
     canceled.delete(job.id)
-    await Files.remove({ path: work }).catch(() => undefined)
+    saving.delete(job.id)
     pump()
   }
 }
@@ -201,12 +223,16 @@ async function pipeline(job: DownloadJob, work: string, stopped: () => boolean):
   await Files.remove({ path: work })
   await Files.mkdirs({ path: work })
   const infoFile = `${work}/info.txt`
+  const checkCanceled = (): void => {
+    if (stopped()) throw new YtdlpError('Canceled', '', true)
+  }
+  checkCanceled()
 
   let lastEmit = 0
   await ytdlp(
     [
       // iOS can't convert (no ffmpeg): YouTube's AAC stream is saved as is.
-      ...(isIos ? ['-f', 'bestaudio[ext=m4a]/bestaudio'] : formatArgs(s.format, s.bitrate)),
+      ...(isIos ? ['-f', iosAudioFormat] : formatArgs(s.format, s.bitrate)),
       '--no-playlist',
       '--newline',
       '--progress',
@@ -224,7 +250,7 @@ async function pipeline(job: DownloadJob, work: string, stopped: () => boolean):
       id: job.id,
       onLine: (line) => {
         const p = parseProgressLine(line)
-        if (p && Date.now() - lastEmit > 300) {
+        if (p && !stopped() && Date.now() - lastEmit > 300) {
           lastEmit = Date.now()
           update(job, { progress: p.progress * 0.95, speed: p.speed, eta: p.eta }, false)
         }
@@ -248,6 +274,7 @@ async function pipeline(job: DownloadJob, work: string, stopped: () => boolean):
   const uploadDate = formatUploadDate(rawDate)
   const ext = produced.slice(produced.lastIndexOf('.') + 1)
 
+  checkCanceled()
   update(job, { status: 'processing', progress: 0.96, speed: null, eta: null })
   // Ask googleusercontent for a large cover instead of the list-size thumbnail.
   const thumb = t.thumbnail?.replace(/=w\d+-h\d+[^&]*$/, '=w1200-h1200-l90-rj')
@@ -255,7 +282,7 @@ async function pipeline(job: DownloadJob, work: string, stopped: () => boolean):
     thumb ?? `https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg`,
     work
   )
-  if (stopped()) throw new YtdlpError('Canceled', '', true)
+  checkCanceled()
   const episode = Boolean(t.show)
   const tags = {
     title: t.title,
@@ -279,6 +306,9 @@ async function pipeline(job: DownloadJob, work: string, stopped: () => boolean):
     (p) => db.trackForPath(p)?.videoId ?? null,
     reservedPaths
   )
+  // The file and library row become one result from this point on.
+  checkCanceled()
+  saving.add(job.id)
   reservedPaths.set(dest, t.videoId)
   try {
     await Files.move({ from: produced, to: dest })

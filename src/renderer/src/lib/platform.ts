@@ -2,6 +2,7 @@
 export interface Platform {
   /** Phone layout: bottom tabs, compact player, no desktop-only actions. */
   phone: boolean
+  ios?: boolean
   /** The audio engine. The phone uses a native player so music keeps going with the screen off. */
   createAudio?: () => HTMLAudioElement
   /** Told what is about to play (title, artist, cover) before the audio source changes. */

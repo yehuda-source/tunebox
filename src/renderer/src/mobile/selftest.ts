@@ -19,7 +19,8 @@ interface Step {
   blocked?: boolean
 }
 
-const BLOCKED = /not a bot|Sign in to confirm|only allows this upload when signed in/i
+const BLOCKED =
+  /not a bot|Sign in to confirm|requires sign-in|only allows this upload when signed in/i
 const TEST_AUDIO = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'
 const TEST_HLS = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'
 
@@ -78,7 +79,8 @@ export async function runSelfTestIfRequested(): Promise<void> {
   }
   /** YouTube refusing this server is reported, not counted as an app failure. */
   const youtube = (err: unknown): never => {
-    const msg = err instanceof Error ? err.message : String(err)
+    const cause = err instanceof Error ? err.cause : undefined
+    const msg = [err, cause].filter(Boolean).map(String).join(' ')
     throw BLOCKED.test(msg) ? new Blocked(`YouTube blocked this server: ${msg.slice(0, 160)}`) : err
   }
 
@@ -86,14 +88,14 @@ export async function runSelfTestIfRequested(): Promise<void> {
   await step('yt-dlp ready', async () => {
     const t = await waitFor('yt-dlp', 60000, async () => {
       const s = await window.api.tools.status()
-      return s.ytdlp.version || s.selfTest?.ok === false ? s : null
+      return s.ytdlp.version || s.startupError ? s : null
     })
-    if (!t.ytdlp.version) throw new Error(t.selfTest?.message ?? 'yt-dlp did not start')
+    if (!t.ytdlp.version) throw new Error(t.startupError ?? 'yt-dlp did not start')
     return `yt-dlp ${t.ytdlp.version}`
   })
   await step('search (YouTube Music)', async () => {
     go({ name: 'search', q: 'yaakov shwekey' })
-    const r = await window.api.search.query('yaakov shwekey')
+    const r = await window.api.search.query('yaakov shwekey').catch(youtube)
     song = r.songs.find((s) => (s.durationSec ?? 0) < 300) ?? r.songs[0]
     if (!song) throw new Error('no songs')
     return `${r.songs.length} songs; first: ${song.title} by ${song.artists.join(', ')} (${song.album ?? 'no album'})`

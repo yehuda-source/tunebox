@@ -50,6 +50,7 @@ public class FilesPlugin: CAPPlugin, CAPBridgedPlugin {
         let support = YtdlpPlugin.supportDir.path
         call.resolve([
             "files": support,
+            "music": YtdlpPlugin.musicDir.path,
             "cache": fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].path,
             // Covers and other app data stay out of the Files app (unlike the songs in Documents).
             "external": support,

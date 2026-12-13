@@ -67,6 +67,8 @@ export async function ytdlpJson(
   return JSON.parse(out) as YtdlpEntry
 }
 
+export const iosAudioFormat = 'bestaudio[ext=m4a]'
+
 // ---------- stream URLs ----------
 
 export interface Stream {
@@ -91,7 +93,7 @@ export function resolveStream(videoId: string): Promise<Stream> {
         // AVPlayer streams HLS natively (and HLS needs no byte-range workaround); ExoPlayer
         // handles the plain files, with ranges translated in PlaybackService.
         isIos
-          ? 'bestaudio[protocol^=m3u8]/bestaudio[ext=m4a]/bestaudio'
+          ? `bestaudio[protocol^=m3u8]/${iosAudioFormat}`
           : 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio',
         '-O',
         '%(url)s',

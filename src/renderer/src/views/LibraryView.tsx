@@ -158,18 +158,19 @@ export function LibraryView({ tab, artist }: { tab: Tab; artist?: string }): Rea
         </div>
       </div>
 
-      {loaded && tracks.length === 0 ? (
+      {tab === 'playlists' ? (
+        <PlaylistList />
+      ) : loaded && tracks.length === 0 ? (
         <Empty icon={<LibIcon className="h-7 w-7" />} title="Your library is empty">
-          Search for music and press the download button, or add a folder with existing music in
-          Settings.
+          {platform.phone
+            ? 'Search for music and tap Download to save it here.'
+            : 'Search for music and press the download button, or add a folder with existing music in Settings.'}
           <div className="mt-4">
             <Button variant="primary" onClick={() => go({ name: 'search', q: '' })}>
               Find music
             </Button>
           </div>
         </Empty>
-      ) : tab === 'playlists' ? (
-        <PlaylistList />
       ) : tab === 'songs' ? (
         <LibraryTable tracks={filtered} scrollEl={scrollEl} />
       ) : tab === 'albums' ? (

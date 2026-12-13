@@ -2,6 +2,7 @@
 // (Artist/Album/NN - Title.ext), with each track's cover saved separately for the UI.
 import { Capacitor } from '@capacitor/core'
 import type { DuplicateGroup, LibraryTrack, TagEdit } from '@shared/types'
+import { safeName } from '@shared/sanitize'
 import { SongIndex } from '@shared/songKey'
 import { db } from './db'
 import { emit } from './events'
@@ -121,4 +122,28 @@ export async function removeDuplicates(): Promise<{ removed: number; failed: num
   }
   if (removed) libraryChanged()
   return { removed, failed }
+}
+
+/** iOS exposes Documents in Files. Paths in the playlist stay relative to its export folder. */
+export async function exportPlaylist(id: number): Promise<string> {
+  const playlist = db.playlists().find((p) => p.id === id)
+  if (!playlist) throw new Error('That playlist no longer exists.')
+  const musicRoot = `${paths.music}/`
+  const lines = ['#EXTM3U']
+  for (const trackId of db.playlistTracks(id)) {
+    const track = db.track(trackId)
+    if (!track?.path.startsWith(musicRoot)) continue
+    const description = `${track.artist} - ${track.title}`.replace(/[\r\n]+/g, ' ')
+    lines.push(
+      `#EXTINF:${track.durationSec ?? -1},${description}`,
+      `../Music/${track.path.slice(musicRoot.length)}`
+    )
+  }
+  if (lines.length === 1) throw new Error('This playlist has no songs in the Music folder.')
+  const relativePath = `Playlists/${safeName(playlist.name, 'Playlist')} [${id}].m3u8`
+  await Files.writeText({
+    path: `${paths.music.slice(0, paths.music.lastIndexOf('/'))}/${relativePath}`,
+    text: lines.join('\n') + '\n'
+  })
+  return `Files → On My iPhone or On My iPad → TuneBox → ${relativePath}`
 }

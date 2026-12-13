@@ -74,6 +74,11 @@ export function ToolsPanel({ compact }: { compact?: boolean }): React.JSX.Elemen
           </div>
         </div>
       </div>
+      {tools.startupError && (
+        <p role="status" className="mt-2 break-words text-[13px] text-danger">
+          Could not start yt-dlp. {tools.startupError}
+        </p>
+      )}
       {!compact && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button
@@ -81,8 +86,12 @@ export function ToolsPanel({ compact }: { compact?: boolean }): React.JSX.Elemen
             icon={<RefreshCw className="h-3.5 w-3.5" />}
             disabled={!!busy}
             onClick={async () => {
-              const s = await window.api.tools.update()
-              toast.success('yt-dlp is up to date', s.ytdlp.version ?? undefined)
+              try {
+                const s = await window.api.tools.update()
+                toast.success('yt-dlp update check complete', s.ytdlp.version ?? undefined)
+              } catch (err) {
+                toast.error('Could not update yt-dlp', err)
+              }
             }}
           >
             Update now
