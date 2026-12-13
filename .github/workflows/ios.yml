@@ -39,6 +39,26 @@ jobs:
           echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
 
+      - name: Build the unsigned .ipa
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/device \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build 2>&1 | tee build-device.log | grep -E 'error:|BUILD (SUCCEEDED|FAILED)|\*\* ' || true
+          grep -q 'BUILD SUCCEEDED' build-device.log
+          mkdir -p Payload ipa
+          cp -R build/device/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry "ipa/TuneBox-$VERSION-ios-unsigned.ipa" Payload
+          ls -la ipa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tunebox-ios
+          path: ipa/*.ipa
+          if-no-files-found: error
+
       - name: Build for the simulator
         run: |
           set -o pipefail
@@ -75,21 +95,6 @@ jobs:
           bad = [s for s in r['steps'] if not s['ok']]
           sys.exit(0 if r['done'] and r['steps'] and not bad else 1)"
 
-      - name: Build the unsigned .ipa
-        if: always()
-        run: |
-          set -o pipefail
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/device \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            build 2>&1 | tee build-device.log | grep -E 'error:|BUILD (SUCCEEDED|FAILED)|\*\* ' || true
-          grep -q 'BUILD SUCCEEDED' build-device.log
-          mkdir -p Payload ipa
-          cp -R build/device/Build/Products/Release-iphoneos/App.app Payload/
-          zip -qry "ipa/TuneBox-$VERSION-ios-unsigned.ipa" Payload
-          ls -la ipa
-
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -97,9 +102,3 @@ jobs:
           path: |
             results/
             build-*.log
-      - uses: actions/upload-artifact@v7
-        if: success()
-        with:
-          name: tunebox-ios
-          path: ipa/*.ipa
-          if-no-files-found: error
