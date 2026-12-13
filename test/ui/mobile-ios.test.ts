@@ -104,7 +104,12 @@ describe('iOS backend', () => {
 
   it('does not save a canceled download after tagging finishes', async () => {
     let finishTag: (() => void) | undefined
-    vi.mocked(Ytdlp.tag).mockImplementation(() => new Promise((resolve) => (finishTag = resolve)))
+    vi.mocked(Ytdlp.tag).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishTag = resolve
+        })
+    )
     const api = await launch()
     await api.downloads.enqueue([online])
     await vi.waitFor(() => expect(finishTag).toBeTypeOf('function'))
