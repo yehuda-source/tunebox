@@ -102,6 +102,26 @@ describe('iOS backend', () => {
     })
   })
 
+  it('updates sign-in instructions on previously failed downloads', async () => {
+    vi.mocked(Files.readText).mockResolvedValue({
+      text: JSON.stringify({
+        jobs: [
+          {
+            id: 'old',
+            track: online,
+            status: 'error',
+            error:
+              'YouTube only allows this upload when signed in. Turn on Settings → YouTube sign-in, then retry.'
+          }
+        ]
+      })
+    })
+    const api = await launch()
+    expect((await api.downloads.list())[0].error).toBe(
+      'YouTube requires sign-in for this upload. Try another upload of the same song.'
+    )
+  })
+
   it('does not save a canceled download after tagging finishes', async () => {
     let finishTag: (() => void) | undefined
     vi.mocked(Ytdlp.tag).mockImplementation(

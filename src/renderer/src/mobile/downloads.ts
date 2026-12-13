@@ -36,6 +36,13 @@ export async function initQueue(opts: { updateIfOutdated: () => Promise<void> })
   updateIfOutdated = opts.updateIfOutdated
   await Files.remove({ path: paths.work }).catch(() => undefined)
   for (const job of db.loadJobs()) {
+    if (job.status === 'error' && job.error) {
+      const message = phoneDownloadError(job.error)
+      if (message !== job.error) {
+        job.error = message
+        db.saveJob(job)
+      }
+    }
     // Anything interrupted (the app was closed) goes back into the queue.
     if (job.status === 'downloading' || job.status === 'processing') {
       job.status = 'queued'
